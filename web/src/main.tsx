@@ -2,39 +2,31 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 
+const endpoint=(import.meta.env.VITE_API_BASE || 'https://mediscope-jtyv.onrender.com').replace(/\/+$/, '')+'/health';
+function EngineConnection({children}:{children:React.ReactNode}){
+ const [state,setState]=React.useState("checking"),[revision,setRevision]=React.useState(0);
+ const active=React.useRef<AbortController|null>(null),ready=React.useRef(false);
+ const probe=React.useCallback(async(manual:boolean)=>{
+  if(active.current)return;
+  const c=new AbortController();active.current=c;
+  if(manual)setState("connecting");
+  const timer=setTimeout(()=>c.abort(),manual?120000:12000);
+  try{
+   do{
+    try{
+     const r=await fetch(endpoint,{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("Not ready");
+     const j=await r.json();if(j.ok!==true&&!["ok","up","healthy"].includes(String(j.status).toLowerCase()))throw Error("Not ready");
+     if(j.py && j.py.status!=="ok" && j.py.ok!==true)throw Error("Model service not ready");
+     if(active.current===c){setState("ready");if(!ready.current){ready.current=true;setRevision(v=>v+1)}}return;
+    }catch{if(!manual||c.signal.aborted)break;await new Promise(r=>setTimeout(r,3000))}
+   }while(!c.signal.aborted);
+   if(active.current===c){ready.current=false;setState("idle")}
+  }finally{clearTimeout(timer);if(active.current===c)active.current=null}
+ },[]);
+ React.useEffect(()=>{void probe(false);const focus=()=>void probe(false);window.addEventListener("focus",focus);return()=>{window.removeEventListener("focus",focus);active.current?.abort();active.current=null}},[probe]);
+ return <><section aria-label="Backend connection" style={{margin:"12px auto",maxWidth:1200,padding:"12px 16px",border:"1px solid currentColor",borderRadius:8,background:"transparent",color:"inherit",display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}><strong role="status" aria-live="polite">{state==="ready"?"Backend connected":state==="connecting"?"Starting backend…":state==="checking"?"Checking backend…":"Analysis engine"}</strong><div style={{display:"flex",alignItems:"center",gap:12}}><a href={endpoint} target="_blank" rel="noopener noreferrer" style={{color:"inherit",textDecoration:"underline"}}>Open backend ↗</a>{state!=="ready"&&<button type="button" disabled={state==="connecting"} onClick={()=>void probe(true)} style={{border:"1px solid currentColor",borderRadius:7,padding:"8px 14px",background:"transparent",color:"inherit",fontWeight:600,cursor:"pointer"}}>{state==="connecting"?"Connecting…":"Start backend"}</button>}</div></section><React.Fragment key={revision}>{children}</React.Fragment></>;
+}
+
 createRoot(document.getElementById("root")!).render(<EngineConnection><App /></EngineConnection>);
 
 
-function EngineConnection({children}: {children: React.ReactNode}) {
-  const [state,setState]=React.useState<'idle'|'connecting'|'ready'|'retry'>('idle');
-  const [revision,setRevision]=React.useState(0);
-  const active=React.useRef<AbortController|null>(null);
-  React.useEffect(()=>()=>active.current?.abort(),[]);
-  async function connect(){
-    if(active.current)return;
-    const controller=new AbortController();active.current=controller;setState('connecting');
-    const urls=[(import.meta.env.VITE_API_BASE || 'https://mediscope-jtyv.onrender.com').replace(/\/+$/, '') + '/health', 'https://mediscope-python.onrender.com/health'];
-    const deadline=Date.now()+120000;
-    const timeout=setTimeout(()=>{controller.abort();setState('retry');},120000);
-    try{
-      while(!controller.signal.aborted && Date.now()<deadline){
-        try{
-          const responses=await Promise.all(urls.map(async url=>{
-            const res=await fetch(url,{cache:'no-store',signal:controller.signal});
-            if(!res.ok)throw Error('Health response');
-            const json=await res.json();
-            if(!(json.status==='ok'||json.status==='UP'||json.status==='healthy'||json.ok===true))throw Error('Not ready');
-            return json;
-          }));
-          if(responses.length===urls.length&&!controller.signal.aborted){setState('ready');setRevision(v=>v+1);return;}
-        }catch{if(controller.signal.aborted)return;}
-        await new Promise(resolve=>setTimeout(resolve,3500));
-      }
-      if(!controller.signal.aborted)setState('retry');
-    }finally{clearTimeout(timeout);if(active.current===controller)active.current=null;}
-  }
-  return <><section aria-label="Analysis engine" style={{margin:'12px auto',maxWidth:1200,padding:'12px 16px',display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap',border:'1px solid #52685c',borderRadius:10,background:'#202a26',color:'#f1f5f3',fontFamily:'system-ui,sans-serif'}}>
-    <span role="status" aria-live="polite"><strong>{state==='ready'?'Analysis engine connected':state==='connecting'?'Connecting to analysis engine…':state==='retry'?'Connection not ready':'Analysis engine'}</strong>{state==='idle'&&<span style={{display:'block',fontSize:12,opacity:.85}}>Connect to start interactive processing.</span>}</span>
-    <a href={(import.meta.env.VITE_API_BASE || 'https://mediscope-jtyv.onrender.com').replace(/\/+$/, '') + '/health'} target="_blank" rel="noopener noreferrer" style={{color:'#a4c5af',textDecoration:'underline'}}>Open backend ↗</a>{state!=='ready'&&<button type="button" disabled={state==='connecting'} onClick={connect} style={{border:'1px solid #a4c5af',borderRadius:7,padding:'8px 14px',background:'#a4c5af',color:'#17231d',fontWeight:600,cursor:'pointer'}}>{state==='connecting'?'Connecting…':state==='retry'?'Retry':'Start backend'}</button>}
-  </section><React.Fragment key={revision}>{children}</React.Fragment></>;
-}
